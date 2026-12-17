@@ -1,0 +1,5 @@
+# External CPU worker, Python 3.10. Houdini supplies its own hou and NumPy.
+numpy==2.1.2
+scipy==1.15.3
+libigl==2.6.3
+torch>=2.6,<3
