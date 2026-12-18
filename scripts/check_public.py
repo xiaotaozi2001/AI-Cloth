@@ -13,6 +13,7 @@ ROOT_FILES = {
     "THIRD_PARTY_NOTICES.md",
     "requirements.txt",
     "integrations/houdini_mcp/SETUP.md",
+    "src/ai_cloth/houdini/index.vfl",
 }
 PREFIXES = (
     "src/ai_cloth/",

@@ -1,0 +1,8 @@
+// Run over primitives on a private branch. Do not add these attributes to output.
+int p[] = primpoints(0, @primnum);
+i@__aic_a = p[0];
+i@__aic_b = p[1];
+i@__aic_c = p[2];
+i@__aic_d = len(p) == 3 ? -1 : p[3];
+if (!int(primintrinsic(0,"closed",@primnum)) || len(p)<3 || len(p)>4)
+    i@__aic_d = -2;

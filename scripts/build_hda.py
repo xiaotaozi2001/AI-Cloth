@@ -14,7 +14,7 @@ def build(output):
         raise RuntimeError("Use headless hython and a new output path.")
     output.parent.mkdir(parents=True, exist_ok=True)
     folder = ROOT / "src/ai_cloth/houdini"
-    modules = ["geometry", "cache", "process", "controller"]
+    modules = ["timeline", "geometry", "integrity", "cache", "process", "controller"]
     source = "\n\n".join(
         (folder / (m + ".py")).read_text(encoding="utf8") for m in modules
     )
@@ -24,11 +24,17 @@ def build(output):
     playback = sub.createNode("python", "PLAYBACK")
     for i in range(2):
         playback.setInput(i, sub.indirectInputs()[i])
+        indexer = sub.createNode("attribwrangle", ("INDEX_CLOTH", "INDEX_BODY")[i])
+        indexer.setInput(0, sub.indirectInputs()[i])
+        indexer.parm("class").set("primitive")
+        indexer.parm("snippet").set((folder / "index.vfl").read_text(encoding="utf8"))
+        playback.setInput(2 + i, indexer)
+    sub.layoutChildren()
     playback.setDisplayFlag(True)
     playback.setRenderFlag(True)
     playback.parm("python").set((folder / "playback.py").read_text(encoding="utf8"))
     asset = sub.createDigitalAsset(
-        name="aic::garment_repair::1.0",
+        name="aic::garment_repair::1.1.1",
         description="AI Cloth Repair | Mesh",
         min_num_inputs=2,
         max_num_inputs=2,
@@ -46,5 +52,5 @@ if __name__ == "__main__":
     build(
         Path(sys.argv[1]).resolve()
         if len(sys.argv) > 1
-        else ROOT / "build/AI_Cloth_Repair.hda"
+        else ROOT / "build/AI_Cloth_Repair_v1_1_1.hda"
     )

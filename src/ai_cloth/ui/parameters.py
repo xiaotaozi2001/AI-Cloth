@@ -22,6 +22,35 @@ def parameters():
 
     group.append(hou.IntParmTemplate("first", "First Frame", 1, default_value=(1,)))
     group.append(hou.IntParmTemplate("last", "Last Frame", 1, default_value=(64,)))
+    slider("steps", "Samples per Frame", 4, 1, 16)
+    group.append(
+        hou.StringParmTemplate(
+            "extra",
+            "Extra Offsets [0, 1)",
+            1,
+            default_value=("",),
+            help="Additional fractional samples within each frame, e.g. 0.125 0.875.",
+        )
+    )
+    group.append(
+        hou.ToggleParmTemplate(
+            "native",
+            "Use Native Cloth Subframes",
+            default_value=False,
+            help="Off: interpolate integer cloth samples. The collider is always sampled at the requested times.",
+        )
+    )
+    group.append(
+        hou.FloatParmTemplate(
+            "limit",
+            "Max Displacement (mm, 0 = Off)",
+            1,
+            default_value=(0.0,),
+            min=0.0,
+            max=100.0,
+            min_is_strict=True,
+        )
+    )
     group.append(
         hou.FloatParmTemplate(
             "gap",
@@ -55,6 +84,18 @@ def parameters():
     btn.setScriptCallbackLanguage(hou.scriptLanguage.Python)
     btn.setScriptCallback("kwargs['node'].hdaModule().bake(kwargs['node'])")
     group.append(btn)
+    verify = hou.ButtonParmTemplate("verify", "Verify Entire Clip")
+    verify.setScriptCallbackLanguage(hou.scriptLanguage.Python)
+    verify.setScriptCallback("kwargs['node'].hdaModule().verify(kwargs['node'])")
+    group.append(verify)
+    group.append(
+        hou.ToggleParmTemplate(
+            "delivery",
+            "Strict Export",
+            default_value=False,
+            help="Recheck the full input clip on each cook. Reject missing samples and unresolved contacts.",
+        )
+    )
     for name, label, file in [
         ("interpreter", "External Python", "$AI_CLOTH_PYTHON"),
         ("worker", "Worker Script", "$AI_CLOTH_ROOT/scripts/solve.py"),

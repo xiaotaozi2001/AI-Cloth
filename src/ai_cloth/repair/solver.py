@@ -5,7 +5,7 @@ import time
 import torch
 import numpy as np
 from ..collision.mesh import contact, intersections
-from ..core.mesh import mesh_edges, length
+from ..core.mesh import mesh_edges, oriented_collider, validate_mesh
 from ..core.nedo import optimizer
 from .regions import grow, windows
 from .patch import patch
@@ -24,34 +24,44 @@ def solve(
     pad=3,
     bend=0.0,
 ):
+    P, body = [np.ascontiguousarray(a, dtype="f") for a in [P, body]]
+    if len(P) != len(body):
+        raise ValueError("Cloth and collider have different sample counts")
+    F = validate_mesh(P, faces, "cloth")
+    T = oriented_collider(body, validate_mesh(body, body_faces, "body"))
+    return solve_anchors(P, body, F, T, 1, margin, rings, iters, allow, rest, pad, bend)
+
+
+def solve_anchors(
+    P,
+    body,
+    F,
+    T,
+    first_frame,
+    margin=0.007,
+    rings=4,
+    iters=55,
+    allow=None,
+    rest=None,
+    pad=3,
+    bend=0.0,
+):
+    """Integer-frame solve after mesh validation and per-shell orientation."""
     started = time.perf_counter()
     torch.set_num_threads(4)
-    F, T = [np.ascontiguousarray(a, dtype=np.int64) for a in [faces, body_faces]]
-    P, body = [np.ascontiguousarray(a, dtype="f") for a in [P, body]]
+    if not np.isfinite([margin, bend]).all() or margin <= 0 or bend < 0:
+        raise ValueError("Expected positive contact gap and non-negative smoothing")
+    if any(not isinstance(k, (int, np.integer)) or k < 0 for k in (rings, pad, iters)):
+        raise ValueError("Expected non-negative integer rings, padding and iterations")
     if rest is None:
         rest = P[0]
+    if rest.shape != P[0].shape or not np.isfinite(rest).all():
+        raise ValueError("Invalid rest positions")
     if allow is None:
         allow = np.ones(P.shape[1], "f")
+    if allow.shape != (P.shape[1],) or not np.isfinite(allow).all():
+        raise ValueError("Expected one finite weight per point")
     allow = np.clip(allow.astype("f"), 0, 1)
-    assert len(P) == len(body) and len(P) > 0
-    for x, tri in [(P, F), (body, T)]:
-        if not np.isfinite(x).all() or tri.min() < 0 or tri.max() >= x.shape[1]:
-            raise ValueError("Invalid mesh")
-        if (
-            np.min(
-                length(
-                    np.cross(
-                        x[0, tri[:, 1]] - x[0, tri[:, 0]],
-                        x[0, tri[:, 2]] - x[0, tri[:, 0]],
-                    )
-                )
-            )
-            < 1e-11
-        ):
-            raise ValueError("Degenerate triangle at start")
-    a, b, c = body[0, T].astype("d").transpose(1, 0, 2)
-    if np.sum(np.cross(a, b) * c) < 0:
-        T = np.ascontiguousarray(T[:, [0, 2, 1]])
     edges = mesh_edges(F)
     mask = np.zeros(P.shape[:2], "f")
     S = mask.copy()
@@ -70,7 +80,7 @@ def solve(
         "Scanned",
         len(P),
         "frames. Hit frames",
-        np.flatnonzero(seed.any(1)) + 1,
+        np.flatnonzero(seed.any(1)) + first_frame,
         flush=True,
     )
     projection = P + np.maximum(0, margin - S)[..., None] * normals
@@ -78,7 +88,8 @@ def solve(
     raw = P.copy()
     after = S.copy()
     logs = []
-    net, Graph = optimizer()
+    if seed.any():
+        net, Graph = optimizer()
     for start, end in windows(seed.any(1), pad):
         w = grow(seed[start:end].any(0), edges, rings) * allow
         region = slice(start, end)
@@ -97,7 +108,7 @@ def solve(
             bend,
         )
         output[region] = raw[region]
-        trace.update(first=int(start + 1), last=int(end))
+        trace.update(first=int(first_frame + start), last=int(first_frame + end - 1))
         logs.append(trace)
         print(trace, flush=True)
     # A new nearest triangle can become active after moving a point. Check true
@@ -109,7 +120,11 @@ def solve(
             if push.max() > 0:
                 output[f] += push[:, None] * n
                 after[f], _, _ = contact(output[f], body[f], T)
-        pairs[f, 1] = len(intersections(output[f], F, body[f], T))
+        pairs[f, 1] = (
+            len(intersections(output[f], F, body[f], T))
+            if mask[f].any()
+            else pairs[f, 0]
+        )
     assert np.array_equal(P[mask == 0], output[mask == 0]) and np.isfinite(output).all()
     print(
         "intersecting frames",

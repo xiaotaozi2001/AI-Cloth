@@ -1,27 +1,40 @@
-import hou, numpy as np
+"""Python SOP. Outside the requested interval, leave the input untouched."""
 
-n = hou.pwd()
-asset = n.parent()
-geo = n.geometry()
-bank = asset.parm("clip").evalAsGeometry()
-if bank is None or not bank.findGlobalAttrib("count"):
-    raise hou.NodeWarning("Pass-through. Set range and press Bake Repair.")
-m = asset.hdaModule()
-f = int(round(hou.frame())) - bank.attribValue("clip_start")
-if 0 <= f < bank.attribValue("count"):
-    raw = m.buf(geo)
-    body = m.buf(n.inputs()[1].geometry())
-    if (
-        bank.attribValue("s%d" % f) != m.fingerprint(raw, body)
-        or abs(hou.fps() - bank.attribValue("fps")) > 1e-5
-    ):
-        raise hou.NodeError("Cache differs from inputs or fps. Bake Repair again.")
-    fixed = m.buf(bank, "fix%d" % f)
-    mask, pre, post = m.buf(bank, "meta%d" % f).T
+import hou
+import numpy as np
+
+
+def playback(n):
+    asset = n.parent()
+    geo = n.geometry()
+    m = asset.hdaModule()
+    t = hou.frame()
+    start, end = asset.evalParm("first"), asset.evalParm("last")
+    if start > end:
+        raise hou.NodeError("Invalid frame range")
+    if t < start - m.TIME_TOL or t > end + m.TIME_TOL:
+        return
+    strict = asset.evalParm("delivery")
+    bank = asset.parm("clip").evalAsGeometry()
+    header = m.read_header(asset, bank, strict)
+    times = header["samples"]
+    i = m.sample_index(times, t)
+    if i is None:
+        raise hou.NodeError(
+            f"Frame {t:g} not baked. Add its offset to Extra Offsets and bake again."
+        )
+    if strict:
+        m.check_all(asset, header, None)
+    inputs = n.inputs()
+    raw = m.check_current(
+        asset, header, i, geo, inputs[1].geometry(), [s.geometry() for s in inputs[2:4]]
+    )
+    fixed, speed, meta = m.checked_output(bank, header, i)
+    mask, pre, post = meta.T
     shift = np.linalg.norm(fixed - raw, axis=1)
     for name, arr in [
         ("P", fixed),
-        ("v", m.buf(bank, "speed%d" % f)),
+        ("v", speed),
         ("repair_mask", mask),
         ("repair_mm", shift * 1000),
         ("gap_before_mm", pre * 1000),
@@ -34,19 +47,26 @@ if 0 <= f < bank.attribValue("count"):
         geo.setPointFloatAttribValuesFromString(
             name, np.ascontiguousarray(arr, dtype="f")
         )
-    if geo.findPointAttrib("N"):
-        geo.findPointAttrib("N").destroy()
-    if geo.findVertexAttrib("N"):
-        geo.findVertexAttrib("N").destroy()
+    for attr in (geo.findPointAttrib("N"), geo.findVertexAttrib("N")):
+        if attr:
+            attr.destroy()
     for key, val in [
-        ("hits_before", bank.attribValue("hits0_%d" % f)),
-        ("hits_after", bank.attribValue("hits1_%d" % f)),
+        ("hits_before", header["pairs"][i][0]),
+        ("hits_after", header["pairs"][i][1]),
         ("active_points", int((mask > 0).sum())),
+        ("new_self_hits", header["new_self"][i]),
+        ("unresolved_samples", len(header["unresolved"])),
+        ("repair_sample", float(times[i])),
     ]:
         if not geo.findGlobalAttrib(key):
-            geo.addAttrib(hou.attribType.Global, key, 0)
+            geo.addAttrib(hou.attribType.Global, key, val)
         geo.setGlobalAttribValue(key, val)
-    if geo.attribValue("hits_after") or post.min() < 0:
+    if header["unresolved"]:
         raise hou.NodeWarning(
-            "Some intersections remain. Inspect hits_after and gap_after_mm."
+            f"Unresolved samples: {header['unresolved'][:10]}. Check before export."
         )
+    if header["offline"]:
+        raise hou.NodeWarning("Offline preview: backend or weights cannot be verified.")
+
+
+playback(hou.pwd())

@@ -20,6 +20,9 @@
 *.hdalc
 *.hdanc
 *.otl
+# Only the reviewed primitive-indexing wrangle belongs to the public HDA build.
+*.vfl
+!/src/ai_cloth/houdini/index.vfl
 *.bgeo*
 *.abc
 backup/
